@@ -31,7 +31,15 @@ a{color:#141210}a:hover{color:#5C574F}
 @media (max-width:1000px){.wide-md{grid-column:span 12;min-height:0 !important;display:grid !important;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:end}.wide-md .tu-label{grid-column:1/-1}}
 @media (min-width:641px) and (max-width:1000px){.pair-md{grid-column:span 12;flex-direction:row !important}}
 @media (max-width:640px){.s4,.s8{grid-column:span 12}.s12{padding:24px !important}}
+/* GA4 숫자 받아오기 전: 기본 숫자는 숨기고 스켈레톤으로 (자리는 그대로 유지) */
+.stats-loading [data-stat]{color:transparent !important;border-radius:6px;background:linear-gradient(90deg,rgba(128,128,128,.14) 25%,rgba(128,128,128,.26) 50%,rgba(128,128,128,.14) 75%);background-size:200% 100%;animation:stat-sk 1.2s linear infinite}
+@keyframes stat-sk{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.stats-loading [data-stat]{animation:none}}
 </style>
+<script>
+// 저장된 값이 없을 때만 로딩 상태로 시작 (JS 꺼져 있으면 기본 숫자 그대로 보임)
+try { if (!localStorage.getItem('jm-stats')) document.documentElement.classList.add('stats-loading'); } catch (e) { document.documentElement.classList.add('stats-loading'); }
+</script>
 </head>
 <body>
 <div style="font-family: 'SUITE Variable', system-ui, sans-serif; color: #141210; background: #F4F2EE; min-height: 100vh;">
@@ -250,12 +258,15 @@ a{color:#141210}a:hover{color:#5C574F}
     var t = el.querySelector('[data-days]');
     if (d > 0 && t) t.textContent = d.toLocaleString('ko-KR');
   });
+  var root = document.documentElement;
+  function reveal() { root.classList.remove('stats-loading'); }
   var els = document.querySelectorAll('[data-stat]');
-  if (!els.length || !window.fetch) return;
+  if (!els.length || !window.fetch) { reveal(); return; }
   var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function countUp(el, to) {
+  function countUp(el, to, fromVal) {
     if (reduce) { el.textContent = to.toLocaleString('ko-KR'); return; }
-    var from = Math.round(to * 0.6), start = null, dur = 1200;
+    var from = typeof fromVal === 'number' ? fromVal : Math.round(to * 0.6), start = null, dur = 1200;
+    if (from === to) { el.textContent = to.toLocaleString('ko-KR'); return; }
     function step(t) {
       if (!start) start = t;
       var p = Math.min((t - start) / dur, 1), e = 1 - Math.pow(1 - p, 3);
@@ -264,8 +275,10 @@ a{color:#141210}a:hover{color:#5C574F}
     }
     requestAnimationFrame(step);
   }
-  fetch('/api/stats').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-    if (!d) return;
+  // 이전 방문 때 받은 값 (있으면 바로 보여주고, 새 값 오면 그 값에서 이어서 갱신)
+  var cached = null;
+  try { cached = JSON.parse(localStorage.getItem('jm-stats') || 'null'); } catch (e) {}
+  function render(d, animate) {
     var b = document.getElementById('live-badge'), n = document.getElementById('stats-note'), t = document.getElementById('stats-time');
     if (b) b.style.display = 'inline-flex';
     if (n && t && d.updatedAt) {
@@ -281,9 +294,21 @@ a{color:#141210}a:hover{color:#5C574F}
         el.textContent = (Math.floor(v / 1000) / 10) + '만';
       } else if (f === 'time') {
         el.textContent = Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0');
-      } else countUp(el, v);
+      } else if (animate) {
+        countUp(el, v, cached && typeof cached[el.getAttribute('data-stat')] === 'number' ? cached[el.getAttribute('data-stat')] : null);
+      } else el.textContent = v.toLocaleString('ko-KR');
     });
-  }).catch(function () {});
+  }
+  if (cached) render(cached, false);
+  // 응답이 너무 늦으면(4초) 기본 숫자라도 보여줌
+  var fallback = setTimeout(reveal, 4000);
+  fetch('/api/stats').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    clearTimeout(fallback);
+    if (!d) { reveal(); return; }
+    reveal();
+    render(d, true);
+    try { localStorage.setItem('jm-stats', JSON.stringify(d)); } catch (e) {}
+  }).catch(function () { clearTimeout(fallback); reveal(); });
 })();
 </script>
 </body>
